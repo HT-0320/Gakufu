@@ -1,0 +1,1300 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="description" content="音声ファイルからピアノ楽譜を自動生成するWebアプリ" />
+  <title>🎹 ピアノ楽譜ジェネレーター</title>
+
+  <!-- VexFlow 4: 楽譜描画ライブラリ (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/vexflow@4.2.2/build/vexflow.js"></script>
+  <!-- html2pdf: PDF生成ライブラリ (CDN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style>
+    /* ================================================
+     * CSS カスタムプロパティ・リセット
+     * ================================================ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #f0f4f8;
+      --surface:     #ffffff;
+      --primary:     #2563eb;
+      --primary-dk:  #1d4ed8;
+      --primary-lt:  #dbeafe;
+      --success:     #059669;
+      --warning:     #d97706;
+      --error:       #dc2626;
+      --text:        #1e293b;
+      --text-muted:  #64748b;
+      --border:      #e2e8f0;
+      --shadow:      0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1);
+      --shadow-lg:   0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1);
+      --radius:      14px;
+      --radius-sm:   8px;
+    }
+
+    body {
+      font-family: 'Hiragino Kaku Gothic Pro', 'Hiragino Sans', 'Yu Gothic',
+                   'Meiryo', 'Noto Sans JP', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    /* ================================================
+     * レイアウト
+     * ================================================ */
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 12px 16px 40px;
+    }
+
+    /* ================================================
+     * ヘッダー
+     * ================================================ */
+    .app-header {
+      text-align: center;
+      padding: 28px 16px 20px;
+    }
+    .app-title  { font-size: 1.9rem; font-weight: 700; color: var(--primary); margin-bottom: 6px; }
+    .app-sub    { color: var(--text-muted); font-size: .9rem; }
+
+    /* ================================================
+     * カード
+     * ================================================ */
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px 24px;
+      margin-bottom: 14px;
+    }
+    .card-label {
+      font-size: .78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+    }
+
+    /* ================================================
+     * アップロードエリア
+     * ================================================ */
+    .upload-zone {
+      position: relative;
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 40px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+    }
+    .upload-zone:hover, .upload-zone.drag-over {
+      border-color: var(--primary);
+      background: var(--primary-lt);
+    }
+    .upload-zone.has-file {
+      border-style: solid;
+      border-color: var(--success);
+      background: #f0fdf4;
+    }
+    .upload-zone input[type="file"] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+    }
+    .upload-icon  { font-size: 2.8rem; display: block; margin-bottom: 10px; }
+    .upload-title { font-size: 1rem; font-weight: 600; margin-bottom: 4px; }
+    .upload-hint  { font-size: .83rem; color: var(--text-muted); }
+    .file-info {
+      display: flex; align-items: center; gap: 10px;
+      margin-top: 14px; padding: 10px 14px;
+      background: rgba(255,255,255,.8); border-radius: var(--radius-sm);
+    }
+    .file-info-icon { font-size: 1.4rem; }
+    .file-info-name { font-weight: 600; font-size: .88rem; word-break: break-all; }
+    .file-info-meta { font-size: .78rem; color: var(--text-muted); }
+
+    /* ================================================
+     * モードタブ
+     * ================================================ */
+    .mode-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .mode-tab {
+      flex: 1; padding: 12px 6px;
+      border: 2px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--surface); cursor: pointer;
+      font-size: .82rem; font-weight: 600; text-align: center;
+      transition: all .18s; color: var(--text);
+      -webkit-tap-highlight-color: transparent; user-select: none;
+    }
+    .mode-tab:hover         { border-color: var(--primary); color: var(--primary); }
+    .mode-tab.active        { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .mode-tab .tab-icon     { display: block; font-size: 1.4rem; margin-bottom: 4px; }
+    .mode-tab .tab-name     { display: block; }
+    .mode-tab .tab-hint     { display: block; font-size: .7rem; font-weight: 400; opacity: .8; margin-top: 2px; }
+
+    /* ================================================
+     * 設定行
+     * ================================================ */
+    .setting-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .setting-label { font-size: .84rem; color: var(--text-muted); min-width: 70px; }
+    .setting-input {
+      padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+      font-size: .95rem; color: var(--text); background: var(--surface); width: 90px;
+    }
+    .setting-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+    .setting-hint { font-size: .78rem; color: var(--text-muted); }
+
+    /* ================================================
+     * ボタン
+     * ================================================ */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 13px 22px; border: none; border-radius: var(--radius-sm);
+      font-size: .95rem; font-weight: 700; cursor: pointer;
+      transition: all .18s; white-space: nowrap; min-height: 50px;
+      -webkit-tap-highlight-color: transparent; user-select: none; text-decoration: none;
+    }
+    .btn:disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }
+    .btn-primary  { background: var(--primary); color: #fff; box-shadow: var(--shadow); }
+    .btn-primary:hover { background: var(--primary-dk); transform: translateY(-1px); box-shadow: var(--shadow-lg); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-success  { background: var(--success); color: #fff; box-shadow: var(--shadow); }
+    .btn-success:hover { background: #047857; transform: translateY(-1px); }
+    .btn-outline  { background: transparent; color: var(--primary); border: 2px solid var(--primary); }
+    .btn-outline:hover { background: var(--primary-lt); }
+    .btn-ghost    { background: transparent; color: var(--text-muted); border: 1px solid var(--border); }
+    .btn-ghost:hover { background: var(--bg); }
+    .btn-full     { width: 100%; font-size: 1.05rem; padding: 16px 24px; min-height: 58px; }
+    .btn-group    { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    /* ================================================
+     * プログレス
+     * ================================================ */
+    #progress-card { display: none; }
+    #progress-card.visible { display: block; }
+    .progress-bar-track {
+      height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 8px;
+    }
+    .progress-bar-fill {
+      height: 100%; background: var(--primary); border-radius: 4px; transition: width .35s ease; width: 0%;
+    }
+    .progress-msg { font-size: .85rem; color: var(--text-muted); text-align: center; }
+
+    /* ================================================
+     * 結果エリア
+     * ================================================ */
+    #result-section { display: none; }
+    #result-section.visible { display: block; }
+
+    .info-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 20px;
+      font-size: .8rem; font-weight: 600;
+    }
+    .badge-blue   { background: var(--primary-lt); color: var(--primary-dk); }
+    .badge-green  { background: #d1fae5; color: #065f46; }
+    .badge-purple { background: #ede9fe; color: #5b21b6; }
+    .badge-amber  { background: #fef3c7; color: #92400e; }
+
+    /* ================================================
+     * 楽譜カード
+     * ================================================ */
+    .sheet-card {
+      background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 14px;
+      overflow: hidden;
+    }
+    .sheet-toolbar {
+      padding: 10px 16px; background: #f8fafc; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    }
+    .sheet-toolbar-title { font-weight: 600; font-size: .88rem; }
+    .sheet-scroll {
+      overflow-x: auto; -webkit-overflow-scrolling: touch;
+      padding: 16px 8px;
+      min-height: 200px;
+      display: flex; align-items: flex-start;
+    }
+    /* VexFlow SVGをスクロール内に展開 */
+    .sheet-scroll svg { display: block; }
+
+    /* ================================================
+     * エラー
+     * ================================================ */
+    #error-box {
+      display: none; background: #fef2f2; border: 1px solid #fecaca;
+      color: var(--error); border-radius: var(--radius-sm);
+      padding: 12px 16px; font-size: .88rem; margin-bottom: 14px;
+    }
+    #error-box.visible { display: block; }
+
+    /* ================================================
+     * フッター
+     * ================================================ */
+    .app-footer {
+      text-align: center; color: var(--text-muted); font-size: .78rem; margin-top: 24px;
+    }
+
+    /* ================================================
+     * モバイル調整
+     * ================================================ */
+    @media (max-width: 480px) {
+      .app-title  { font-size: 1.5rem; }
+      .card       { padding: 16px; }
+      .mode-tab   { padding: 10px 4px; font-size: .75rem; }
+      .mode-tab .tab-icon { font-size: 1.2rem; }
+    }
+
+    /* ================================================
+     * 印刷 / PDF 用スタイル
+     * ================================================ */
+    @media print {
+      body { background: #fff; }
+      .app-header, .card:not(#sheet-wrapper), #result-info-card,
+      .sheet-toolbar, #export-card, .app-footer { display: none !important; }
+      .sheet-scroll { overflow: visible; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <!-- ======== ヘッダー ======== -->
+  <header class="app-header">
+    <h1 class="app-title">🎹 ピアノ楽譜ジェネレーター</h1>
+    <p class="app-sub">音声ファイルをアップロードするだけで、ピアノ楽譜を自動生成します</p>
+  </header>
+
+  <!-- ======== エラーメッセージ ======== -->
+  <div id="error-box" role="alert" aria-live="polite"></div>
+
+  <!-- ======== 1. アップロード ======== -->
+  <div class="card">
+    <p class="card-label">① 音声ファイルを選択</p>
+    <div class="upload-zone" id="upload-zone">
+      <input type="file" id="file-input" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac"
+             aria-label="音声ファイルを選択" />
+      <span class="upload-icon" id="upload-icon">🎵</span>
+      <p class="upload-title" id="upload-title">ファイルを選択またはドラッグ＆ドロップ</p>
+      <p class="upload-hint">MP3 / WAV / M4A など対応 (最大30秒解析)</p>
+      <div class="file-info" id="file-info" style="display:none">
+        <span class="file-info-icon">🎧</span>
+        <div>
+          <div class="file-info-name" id="file-name"></div>
+          <div class="file-info-meta" id="file-meta"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 2. 設定 ======== -->
+  <div class="card">
+    <p class="card-label">② 演奏モードを選択</p>
+    <!-- モードタブ -->
+    <div class="mode-tabs" role="tablist" aria-label="演奏モード">
+      <button class="mode-tab active" data-mode="beginner" role="tab" aria-selected="true">
+        <span class="tab-icon">🌱</span>
+        <span class="tab-name">初級</span>
+        <span class="tab-hint">右手・単音</span>
+      </button>
+      <button class="mode-tab" data-mode="intermediate" role="tab" aria-selected="false">
+        <span class="tab-icon">🎵</span>
+        <span class="tab-name">中級</span>
+        <span class="tab-hint">両手・コード</span>
+      </button>
+      <button class="mode-tab" data-mode="advanced" role="tab" aria-selected="false">
+        <span class="tab-icon">🎼</span>
+        <span class="tab-name">上級</span>
+        <span class="tab-hint">本格アレンジ</span>
+      </button>
+    </div>
+    <!-- BPM設定 -->
+    <div class="setting-row">
+      <span class="setting-label">テンポ</span>
+      <input type="number" id="bpm-input" class="setting-input" value="120" min="40" max="240"
+             aria-label="テンポ（BPM）" />
+      <span class="setting-hint">BPM（拍子数/分）</span>
+    </div>
+  </div>
+
+  <!-- ======== 3. 解析ボタン ======== -->
+  <div style="margin-bottom:14px; display:flex; gap:10px; flex-wrap:wrap;">
+    <button class="btn btn-primary btn-full" id="analyze-btn" disabled>
+      🔍 解析して楽譜を生成
+    </button>
+    <button class="btn btn-ghost" id="demo-btn" style="flex:0 0 auto;">
+      ✨ デモを見る
+    </button>
+  </div>
+
+  <!-- ======== 4. プログレス ======== -->
+  <div class="card" id="progress-card" aria-live="polite" role="status">
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="progress-fill"></div>
+    </div>
+    <p class="progress-msg" id="progress-msg">処理中...</p>
+  </div>
+
+  <!-- ======== 5. 結果 ======== -->
+  <div id="result-section">
+
+    <!-- 情報バッジ -->
+    <div class="card" id="result-info-card">
+      <div class="info-badges" id="info-badges">
+        <span class="badge badge-blue" id="badge-mode">モード: 初級</span>
+        <span class="badge badge-green" id="badge-notes">音符: -</span>
+        <span class="badge badge-purple" id="badge-key">調: C</span>
+        <span class="badge badge-amber" id="badge-dur">長さ: -</span>
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-success" id="pdf-btn">📄 PDFで保存</button>
+        <button class="btn btn-outline" id="reanalyze-btn">🔄 再解析</button>
+      </div>
+    </div>
+
+    <!-- 楽譜カード -->
+    <div class="sheet-card" id="sheet-wrapper">
+      <div class="sheet-toolbar">
+        <span class="sheet-toolbar-title" id="sheet-title">楽譜</span>
+        <span style="font-size:.78rem;color:var(--text-muted);">← スクロールで全体を見る →</span>
+      </div>
+      <div class="sheet-scroll" id="sheet-container"></div>
+    </div>
+
+  </div><!-- /result-section -->
+
+  <!-- ======== フッター ======== -->
+  <footer class="app-footer">
+    <p>Web Audio API + VexFlow 4 + html2pdf.js | ブラウザのみで動作 · サーバー不要</p>
+  </footer>
+
+</div><!-- /container -->
+
+<script>
+/* ============================================================
+ * ピアノ楽譜ジェネレーター — メインスクリプト
+ *
+ * 構成:
+ *  1. 定数・設定
+ *  2. アプリ状態
+ *  3. 音声処理 (読み込み・ダウンサンプル・ピッチ検出)
+ *  4. 音楽理論 (音名変換・グループ化・BPM推定・調判定・量子化)
+ *  5. 楽譜データ構築 (小節割り当て・左手生成)
+ *  6. VexFlow 楽譜描画
+ *  7. UI ロジック
+ * ============================================================ */
+
+/* ----------------------------------------------------------
+ * 1. 定数・設定
+ * ---------------------------------------------------------- */
+
+// 音名テーブル
+const NOTE_NAMES    = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const KATAKANA      = ['ド','ド♯','レ','レ♯','ミ','ファ','ファ♯','ソ','ソ♯','ラ','ラ♯','シ'];
+const VEX_KEYS      = ['c','c#','d','d#','e','f','f#','g','g#','a','a#','b'];
+
+// Krumhansl–Schmuckler 長調プロファイル
+const MAJOR_PROFILE = [6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+
+// 音価テーブル (beats: 拍数, vex: VexFlow duration 文字列)
+const DURATIONS = [
+  { beats: 4, vex: 'w' },
+  { beats: 2, vex: 'h' },
+  { beats: 1, vex: 'q' },
+  { beats: 0.5, vex: '8' },
+];
+
+// 自然音の音程クラス (C D E F G A B)
+const NATURAL_PCS = [0,2,4,5,7,9,11];
+
+// コード和音構成音 (ルートからの半音数)
+const MAJOR_CHORD = [0,4,7];
+
+// 簡易コード進行テーブル (ルートからの半音数)
+const PROGRESSION = [0,5,7,0, 0,5,7,7, 0,5,0,7, 5,0,7,0];
+
+// アプリ設定
+const CFG = {
+  targetSR       : 8000,   // ダウンサンプル後サンプルレート (Hz)
+  chunkSize      : 1024,   // ピッチ検出チャンクサイズ (samples)
+  hopSize        : 400,    // チャンクホップ幅 (samples, ≈50ms at 8kHz)
+  minFreq        : 30,     // 検出最低周波数 (Hz)
+  maxFreq        : 4000,   // 検出最高周波数 (Hz)
+  silenceRMS     : 0.015,  // 無音判定しきい値 (RMS)
+  corrThr        : 0.87,   // 自己相関信頼度しきい値
+  maxSec         : 30,     // 最大解析秒数
+  rowMeasures    : 4,      // 1行あたりの小節数
+  beatsPerBar    : 4,      // 1小節の拍数 (4/4拍子)
+  svgWidth       : 880,    // SVG 幅 (px)
+  clefWidth      : 68,     // 初段の音部記号+拍子記号の幅 (px)
+  defaultBPM     : 120,    // 推定失敗時のフォールバックBPM
+  minNoteDuration: 0.08,   // ノイズ除外しきい値 (秒)
+  minIOI         : 0.12,   // BPM推定の最小オンセット間隔 (秒)
+  maxIOI         : 2.5,    // BPM推定の最大オンセット間隔 (秒)
+  minRestBeats   : 0.24,   // 休符を挿入する最小拍数
+  maxMeasures    : 64,     // 最大レンダリング小節数
+  beginnerMinOct : 4,      // 初級モードの最低オクターブ
+  beginnerMaxOct : 5,      // 初級モードの最高オクターブ
+};
+
+// VexFlow StaveConnector type numeric constants (VexFlow 4)
+const VF_CONN_BRACE       = 3; // ブレース (ピアノ大譜表)
+const VF_CONN_SINGLE_LEFT = 1; // 左縦線
+
+// VexFlow Voice mode (SOFT = 拍数チェックを行わない)
+const VF_VOICE_SOFT = 2;
+
+// VexFlow Annotation 垂直揃え (BOTTOM = 譜表の下)
+const VF_ANN_BOTTOM = 3;
+
+/* ----------------------------------------------------------
+ * 2. アプリ状態
+ * ---------------------------------------------------------- */
+const state = {
+  file           : null,
+  quantizedNotes : [],   // 量子化済み音符リスト
+  measures       : [],   // 小節リスト
+  mode           : 'beginner',
+  bpm            : 120,
+  key            : 0,    // 0=C, 1=C#, …
+  isProcessing   : false,
+};
+
+/* ----------------------------------------------------------
+ * 3. 音声処理
+ * ---------------------------------------------------------- */
+
+/**
+ * ファイルを読み込み、8 kHz モノラル Float32Array を返す
+ */
+async function loadAudio(file) {
+  const ab  = await file.arrayBuffer();
+  // AudioContext は iOS Safari のためユーザー操作後に生成
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    await ctx.resume();
+    const buf = await ctx.decodeAudioData(ab);
+    const mono = toMono(buf);
+    const down = downsample(mono, buf.sampleRate, CFG.targetSR);
+    return { data: down, sampleRate: CFG.targetSR, duration: buf.duration };
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
+/** ステレオ → モノラル */
+function toMono(buf) {
+  const ch0 = buf.getChannelData(0);
+  if (buf.numberOfChannels === 1) return ch0.slice();
+  const ch1 = buf.getChannelData(1);
+  const out  = new Float32Array(ch0.length);
+  for (let i = 0; i < ch0.length; i++) out[i] = (ch0[i] + ch1[i]) * 0.5;
+  return out;
+}
+
+/** 線形ダウンサンプリング */
+function downsample(buf, fromSR, toSR) {
+  if (fromSR === toSR) return buf;
+  const ratio = fromSR / toSR;
+  const len   = Math.floor(buf.length / ratio);
+  const out   = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const s = Math.floor(i * ratio);
+    const e = Math.min(Math.floor((i + 1) * ratio), buf.length);
+    let sum = 0;
+    for (let j = s; j < e; j++) sum += buf[j];
+    out[i] = sum / (e - s);
+  }
+  return out;
+}
+
+/**
+ * 自己相関法によるピッチ検出 (YIN 簡略版)
+ * 基本周波数の「最初のピーク」を採用することで高調波誤検出を防ぐ
+ * @returns 検出周波数 (Hz)、無音・不明なら -1
+ */
+function detectPitch(buf, sr) {
+  const N = buf.length;
+
+  // RMS による無音チェック
+  let rms = 0;
+  for (let i = 0; i < N; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / N);
+  if (rms < CFG.silenceRMS) return -1;
+
+  const minLag = Math.max(2, Math.floor(sr / CFG.maxFreq));
+  const maxLag = Math.min(Math.ceil(sr / CFG.minFreq), Math.floor(N / 2));
+  if (maxLag < minLag) return -1; // 検出範囲が不正な場合は無効
+
+  // 正規化自己相関の分母
+  let r0 = 0;
+  for (let i = 0; i < N; i++) r0 += buf[i] * buf[i];
+  if (r0 < 1e-6) return -1;
+
+  // 全ラグの相関値を一度計算 (高調波誤検出防止のため最初のピークを選ぶ)
+  const corrs = new Float32Array(maxLag + 1);
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let sum = 0;
+    const n = N - lag;
+    for (let i = 0; i < n; i++) sum += buf[i] * buf[i + lag];
+    corrs[lag] = sum / (r0 * n / N);
+  }
+
+  // 最初の谷 (corr < 0) の後、しきい値を超える「最初の」ピークを探す
+  let bestLag = -1;
+  let inDip   = false;
+
+  for (let lag = minLag; lag < maxLag; lag++) {
+    const corr = corrs[lag];
+    if (!inDip && corr < 0.5) inDip = true;
+
+    // しきい値を超えた直後に相関が下降し始めた点 = 基本ピーク
+    if (inDip && corr > CFG.corrThr && corrs[lag + 1] < corr) {
+      bestLag = lag;
+      break; // 最初のピークで確定 (高調波ピークを無視)
+    }
+  }
+
+  if (bestLag < 0) return -1; // ピークが見つからなかった場合
+
+  // 放物線補間でサブサンプル精度向上
+  if (bestLag > minLag && bestLag < maxLag - 1) {
+    const c0 = corrs[bestLag - 1], c1 = corrs[bestLag], c2 = corrs[bestLag + 1];
+    const d = 2 * c1 - c0 - c2;
+    if (d > 1e-4) bestLag += (c0 - c2) / (2 * d);
+  }
+
+  return sr / bestLag;
+}
+
+/**
+ * 音声全体からピッチフレームを抽出 (非同期・UIをブロックしない)
+ * @param {object} audioData  { data, sampleRate }
+ * @param {Function} onProgress  (0-100) コールバック
+ * @returns {{time:number, freq:number}[]}
+ */
+async function extractFrames(audioData, onProgress) {
+  const { data, sampleRate } = audioData;
+  const maxSamples = Math.min(data.length, CFG.maxSec * sampleRate);
+  const frames = [];
+
+  for (let i = 0; i <= maxSamples - CFG.chunkSize; i += CFG.hopSize) {
+    // 30 チャンクごとに UI へ制御を返す
+    if (i % (CFG.hopSize * 30) === 0) {
+      onProgress(Math.round(i / maxSamples * 100));
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const chunk = data.slice(i, i + CFG.chunkSize);
+    frames.push({ time: i / sampleRate, freq: detectPitch(chunk, sampleRate) });
+  }
+  return frames;
+}
+
+/* ----------------------------------------------------------
+ * 4. 音楽理論
+ * ---------------------------------------------------------- */
+
+/** 周波数 → 音符情報オブジェクト */
+function freqToNote(freq) {
+  if (freq <= 0) return null;
+  const midi = Math.round(12 * Math.log2(freq / 440) + 69);
+  const pc   = ((midi % 12) + 12) % 12;
+  const oct  = Math.floor(midi / 12) - 1;
+  return {
+    midi, pitchClass: pc, octave: oct,
+    name: NOTE_NAMES[pc], katakana: KATAKANA[pc],
+    vexKey: `${VEX_KEYS[pc]}/${oct}`,
+    isSharp: NOTE_NAMES[pc].includes('#'),
+  };
+}
+
+/**
+ * ピッチフレーム配列を離散音符リストにグループ化
+ * 連続する同じ音程をひとつの音符にまとめる
+ */
+function groupNotes(frames) {
+  const notes = [];
+  let cur = null;
+  const frameDur = CFG.chunkSize / CFG.targetSR;
+
+  for (const { time, freq } of frames) {
+    if (freq > 0) {
+      const ni = freqToNote(freq);
+      if (!ni) continue;
+      if (ni.octave < 2 || ni.octave > 7) continue; // ピアノ音域外除外
+
+      if (cur && cur.pitchClass === ni.pitchClass && cur.octave === ni.octave) {
+        cur.endTime = time + frameDur;
+      } else {
+        if (cur) notes.push(cur);
+        cur = { ...ni, startTime: time, endTime: time + frameDur, isRest: false };
+      }
+    } else {
+      if (cur) { notes.push(cur); cur = null; }
+    }
+  }
+  if (cur) notes.push(cur);
+
+  return notes
+    .map(n => ({ ...n, duration: n.endTime - n.startTime }))
+    .filter(n => n.duration >= CFG.minNoteDuration); // 短すぎるノイズを除外
+}
+
+/** ノートオンセット間隔からBPM推定 */
+function estimateBPM(notes) {
+  if (notes.length < 4) return CFG.defaultBPM;
+  const ivs = [];
+  for (let i = 1; i < notes.length; i++) {
+    const d = notes[i].startTime - notes[i - 1].startTime;
+    if (d > CFG.minIOI && d < CFG.maxIOI) ivs.push(d);
+  }
+  if (!ivs.length) return CFG.defaultBPM;
+
+  // 50ms ビンのヒストグラム
+  const hist = {};
+  for (const d of ivs) {
+    const b = Math.round(d * 20) / 20;
+    hist[b] = (hist[b] || 0) + 1;
+  }
+  const dom = Object.entries(hist).sort((a, b) => b[1] - a[1])[0];
+  const bpm = Math.round(60 / parseFloat(dom[0]));
+  return Math.max(50, Math.min(240, bpm));
+}
+
+/** Krumhansl-Schmuckler 調判定 (0=C … 11=B) */
+function detectKey(notes) {
+  const cnt = new Array(12).fill(0);
+  for (const n of notes) cnt[n.pitchClass]++;
+  let best = 0, bestR = -Infinity;
+  for (let k = 0; k < 12; k++) {
+    let r = 0;
+    for (let i = 0; i < 12; i++) r += cnt[(i + k) % 12] * MAJOR_PROFILE[i];
+    if (r > bestR) { bestR = r; best = k; }
+  }
+  return best;
+}
+
+/** 秒数 → 最近接の音価 */
+function quantizeDur(sec, bpm) {
+  const beatSec = 60 / bpm;
+  const beats   = sec / beatSec;
+  return DURATIONS.reduce((a, b) =>
+    Math.abs(b.beats - beats) < Math.abs(a.beats - beats) ? b : a);
+}
+
+/**
+ * 初級向け単純化
+ *  - 半音を隣接白鍵に丸める
+ *  - オクターブを 4–5 に制限
+ *  - 全音符を 4 分音符に統一
+ */
+function simplifyBeginner(notes) {
+  return notes.map(n => {
+    if (n.isRest) return n;
+    let pc = n.pitchClass;
+    if (!NATURAL_PCS.includes(pc)) {
+      let minD = 12, near = 0;
+      for (const nat of NATURAL_PCS) {
+        const d = Math.min(Math.abs(pc - nat), 12 - Math.abs(pc - nat));
+        if (d < minD) { minD = d; near = nat; }
+      }
+      pc = near;
+    }
+    const oct = Math.max(CFG.beginnerMinOct, Math.min(CFG.beginnerMaxOct, n.octave));
+    return {
+      ...n,
+      pitchClass: pc, octave: oct,
+      name: NOTE_NAMES[pc], katakana: KATAKANA[pc],
+      vexKey: `${VEX_KEYS[pc]}/${oct}`,
+      isSharp: false,
+      vexDuration: 'q', beats: 1,
+    };
+  });
+}
+
+/** 最近接の音価オブジェクトを返す */
+function nearestDur(beats) {
+  return DURATIONS.reduce((a, b) =>
+    Math.abs(b.beats - beats) < Math.abs(a.beats - beats) ? b : a);
+}
+
+/* ----------------------------------------------------------
+ * 5. 楽譜データ構築
+ * ---------------------------------------------------------- */
+
+/**
+ * 音符リストを 4/4 拍子の小節配列に分割
+ * 各小節: { treble: NoteObj[], trebleBeats: number }
+ */
+function buildMeasures(notes) {
+  const bars = [];
+  let bar = { treble: [], trebleBeats: 0 };
+
+  for (const note of notes) {
+    const beats = note.beats || 1;
+
+    // 小節をオーバーする場合は休符で埋めて次へ
+    while (bar.trebleBeats + beats > CFG.beatsPerBar + 0.01) {
+      const rem = CFG.beatsPerBar - bar.trebleBeats;
+      if (rem > CFG.minRestBeats) {
+        const rd = nearestDur(rem);
+        bar.treble.push({ isRest: true, beats: rd.beats, vexDuration: rd.vex });
+        bar.trebleBeats += rd.beats;
+      }
+      if (bar.treble.length) bars.push(bar);
+      bar = { treble: [], trebleBeats: 0 };
+    }
+
+    bar.treble.push(note);
+    bar.trebleBeats += beats;
+
+    if (Math.abs(bar.trebleBeats - CFG.beatsPerBar) < 0.01) {
+      bars.push(bar);
+      bar = { treble: [], trebleBeats: 0 };
+    }
+  }
+
+  // 最後の小節
+  if (bar.treble.length) {
+    const rem = CFG.beatsPerBar - bar.trebleBeats;
+    if (rem > CFG.minRestBeats) {
+      const rd = nearestDur(rem);
+      bar.treble.push({ isRest: true, beats: rd.beats, vexDuration: rd.vex });
+    }
+    bars.push(bar);
+  }
+  return bars;
+}
+
+/**
+ * 左手 (バス) パートを生成
+ *  intermediate: 全音符和音
+ *  advanced    : アルバーティバス風 (4 分音符 × 4)
+ */
+function genBass(keyRoot, barIdx, mode) {
+  const chordRoot = (keyRoot + PROGRESSION[barIdx % PROGRESSION.length]) % 12;
+  const bassOct   = 2;
+  const midOct    = 3;
+
+  // コード構成音 (ルート・3度・5度)
+  const pcs = MAJOR_CHORD.map(i => (chordRoot + i) % 12);
+  const mkNote = (pc, oct, beats, vex) => ({
+    pitchClass: pc, octave: oct,
+    name: NOTE_NAMES[pc], katakana: KATAKANA[pc],
+    vexKey: `${VEX_KEYS[pc]}/${oct}`,
+    isSharp: NOTE_NAMES[pc].includes('#'),
+    isRest: false, beats, vexDuration: vex,
+  });
+
+  if (mode === 'intermediate') {
+    // 全音符ルート
+    return [mkNote(pcs[0], bassOct, 4, 'w')];
+  } else {
+    // アルバーティバス: ルート・5度・3度・5度 (4 分音符)
+    return [
+      mkNote(pcs[0], bassOct, 1, 'q'),
+      mkNote(pcs[2], midOct,  1, 'q'),
+      mkNote(pcs[1], midOct,  1, 'q'),
+      mkNote(pcs[2], midOct,  1, 'q'),
+    ];
+  }
+}
+
+/* ----------------------------------------------------------
+ * 6. VexFlow 楽譜描画
+ * ---------------------------------------------------------- */
+
+/**
+ * メイン描画関数
+ * @param {HTMLElement} container  描画先 div
+ * @param {Array}       bars       小節配列
+ * @param {string}      mode       'beginner' | 'intermediate' | 'advanced'
+ * @param {boolean}     katakana   カタカナ注釈を表示するか
+ */
+function renderScore(container, bars, mode, katakana) {
+  container.innerHTML = '';
+
+  if (!window.Vex) {
+    container.innerHTML = '<p style="color:var(--error);padding:20px">⚠️ VexFlow の読み込みに失敗しました。ページをリロードしてください。</p>';
+    return;
+  }
+  if (!bars.length) {
+    container.innerHTML = '<p style="padding:20px;color:var(--text-muted)">楽譜データがありません。</p>';
+    return;
+  }
+
+  const VF          = Vex.Flow;
+  const isTwoHands  = mode !== 'beginner';
+  const RPR         = CFG.rowMeasures;       // 1行あたり小節数
+
+  // ── 寸法計算 ──────────────────────────────
+  const SVG_W       = CFG.svgWidth;
+  const MARGIN      = 10;
+  const CLEF_EXTRA  = CFG.clefWidth;  // 初段の音部記号+拍子記号の幅
+  const baseW       = Math.floor((SVG_W - 2 * MARGIN - CLEF_EXTRA) / RPR);
+  const firstW      = baseW + CLEF_EXTRA;
+
+  const STAVE_H     = 85;   // 高音部譜表のY位置基準
+  const KAT_PAD     = katakana ? 38 : 0;   // カタカナ用余白
+  const BASS_GAP    = 20;   // 高音部〜低音部の間隔
+  const ROW_H       = STAVE_H + KAT_PAD + (isTwoHands ? STAVE_H + BASS_GAP : 0) + 50;
+
+  const numRows = Math.ceil(bars.length / RPR);
+  const SVG_H   = numRows * ROW_H + 30;
+
+  const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
+  renderer.resize(SVG_W, SVG_H);
+  const ctx = renderer.getContext();
+  ctx.setFont('Arial', 10);
+
+  for (let row = 0; row < numRows; row++) {
+    const rowBars    = bars.slice(row * RPR, Math.min((row + 1) * RPR, bars.length));
+    const trebleY    = row * ROW_H + 15;
+    const bassY      = trebleY + STAVE_H + KAT_PAD + BASS_GAP;
+    let   x          = MARGIN;
+    let   rowTreble0 = null;
+    let   rowBass0   = null;
+
+    for (let mi = 0; mi < rowBars.length; mi++) {
+      const bar        = rowBars[mi];
+      const isFirst    = mi === 0;
+      const staveW     = isFirst ? firstW : baseW;
+
+      // ── 高音部譜表 ────────────────────────
+      const tStave = new VF.Stave(x, trebleY, staveW);
+      if (isFirst) {
+        tStave.addClef('treble');
+        if (row === 0) tStave.addTimeSignature('4/4');
+      }
+      tStave.setContext(ctx).draw();
+      if (isFirst) rowTreble0 = tStave;
+
+      drawNotes(ctx, tStave, bar.treble, 'treble', katakana, VF);
+
+      // ── 低音部譜表 ────────────────────────
+      if (isTwoHands) {
+        const bStave = new VF.Stave(x, bassY, staveW);
+        if (isFirst) {
+          bStave.addClef('bass');
+          if (row === 0) bStave.addTimeSignature('4/4');
+        }
+        bStave.setContext(ctx).draw();
+        if (isFirst) rowBass0 = bStave;
+
+        if (bar.bass && bar.bass.length) {
+          drawNotes(ctx, bStave, bar.bass, 'bass', false, VF);
+        }
+      }
+
+      x += staveW;
+    }
+
+    // ── ブレース・接続線 (2段譜) ─────────────
+    if (isTwoHands && rowTreble0 && rowBass0) {
+      try {
+        // 3 = BRACE, 1 = SINGLE_LEFT
+        new VF.StaveConnector(rowTreble0, rowBass0).setType(VF_CONN_BRACE).setContext(ctx).draw();
+        new VF.StaveConnector(rowTreble0, rowBass0).setType(VF_CONN_SINGLE_LEFT).setContext(ctx).draw();
+      } catch (_) { /* ブレース描画に失敗しても続行 */ }
+    }
+  }
+}
+
+/**
+ * 1 小節分の音符を VexFlow で描画する
+ */
+function drawNotes(ctx, stave, noteList, clef, showKatakana, VF) {
+  if (!noteList || !noteList.length) return;
+
+  // VexFlow ノートオブジェクト生成
+  const vfNotes = noteList.map(n => makeVFNote(n, clef, showKatakana, VF));
+
+  const voice = new VF.Voice({ num_beats: CFG.beatsPerBar, beat_value: 4 });
+  voice.setMode(VF_VOICE_SOFT); // SOFT — 厳密な拍数チェックを行わない
+
+  try {
+    voice.addTickables(vfNotes);
+  } catch (e) {
+    console.warn('voice.addTickables:', e.message);
+    return;
+  }
+
+  const w = stave.getWidth();
+  try {
+    new VF.Formatter().joinVoices([voice]).format([voice], w - 16);
+  } catch (e) {
+    console.warn('Formatter:', e.message);
+  }
+
+  try { voice.draw(ctx, stave); } catch (e) {
+    console.warn('voice.draw:', e.message);
+    return;
+  }
+
+  // 8 分音符の連桁 (isRest でないもの)
+  const eighths = vfNotes.filter((_, i) => !noteList[i].isRest && noteList[i].vexDuration === '8');
+  if (eighths.length >= 2) {
+    try {
+      VF.Beam.generateBeams(eighths).forEach(b => b.setContext(ctx).draw());
+    } catch (_) {}
+  }
+}
+
+/**
+ * 音符データ → VexFlow StaveNote を生成
+ */
+function makeVFNote(n, clef, showKatakana, VF) {
+  const restPos = clef === 'bass' ? 'a/2' : 'b/4';
+  const keys    = n.isRest ? [restPos] : [`${VEX_KEYS[n.pitchClass]}/${n.octave}`];
+  const dur     = n.isRest ? (n.vexDuration || 'q') + 'r' : (n.vexDuration || 'q');
+
+  const sn = new VF.StaveNote({ clef, keys, duration: dur });
+
+  // 臨時記号 (#)
+  if (!n.isRest && n.isSharp) {
+    try { sn.addModifier(new VF.Accidental('#'), 0); } catch (_) {}
+  }
+
+  // カタカナ注釈 (初級モード)
+  if (showKatakana && !n.isRest && n.katakana) {
+    try {
+      const ann = new VF.Annotation(n.katakana)
+        .setFont('Hiragino Kaku Gothic Pro, Hiragino Sans, sans-serif', 10, 'normal');
+      if (typeof ann.setVerticalJustification === 'function') {
+        ann.setVerticalJustification(VF_ANN_BOTTOM); // スタッフ下に表示
+      }
+      sn.addModifier(ann, 0);
+    } catch (_) {}
+  }
+
+  return sn;
+}
+
+/* ----------------------------------------------------------
+ * 7. UI ロジック
+ * ---------------------------------------------------------- */
+
+// ── ユーティリティ ────────────────────────────────────────
+
+/** マイクロタスク待機 (UI更新のため) */
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+function showProgress(pct, msg) {
+  const card = document.getElementById('progress-card');
+  card.classList.add('visible');
+  document.getElementById('progress-fill').style.width = pct + '%';
+  document.getElementById('progress-msg').textContent  = msg;
+}
+
+function showError(msg) {
+  const box = document.getElementById('error-box');
+  box.textContent = '⚠️ ' + msg;
+  box.classList.add('visible');
+}
+
+function hideError() {
+  document.getElementById('error-box').classList.remove('visible');
+}
+
+function showResult()    { document.getElementById('result-section').classList.add('visible'); }
+function hideResult()    { document.getElementById('result-section').classList.remove('visible'); }
+function hideProgress()  { document.getElementById('progress-card').classList.remove('visible'); }
+
+function updateResultInfo(noteCount, duration, keyName) {
+  const modeNames = { beginner: '初級', intermediate: '中級', advanced: '上級' };
+  document.getElementById('badge-mode').textContent  = 'モード: ' + modeNames[state.mode];
+  document.getElementById('badge-notes').textContent = '音符: ' + noteCount + '個';
+  document.getElementById('badge-key').textContent   = '調: ' + keyName + ' major';
+  document.getElementById('badge-dur').textContent   = '長さ: ' + Math.round(duration) + '秒';
+  const fname = state.file ? state.file.name.replace(/\.[^.]+$/, '') : 'Demo';
+  document.getElementById('sheet-title').textContent = '🎵 ' + fname;
+}
+
+// ── ファイル選択 ──────────────────────────────────────────
+
+function onFileSelected(file) {
+  if (!file || !file.type.startsWith('audio')) {
+    showError('音声ファイル (MP3, WAV, M4A など) を選択してください。');
+    return;
+  }
+  state.file = file;
+  hideError();
+
+  // アップロードゾーンの表示更新
+  const zone  = document.getElementById('upload-zone');
+  const info  = document.getElementById('file-info');
+  zone.classList.add('has-file');
+  info.style.display = 'flex';
+  document.getElementById('file-name').textContent = file.name;
+  document.getElementById('file-meta').textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
+  document.getElementById('upload-icon').textContent  = '✅';
+  document.getElementById('upload-title').textContent = 'ファイルを変更するには再度タップ';
+  document.getElementById('analyze-btn').disabled = false;
+}
+
+// ── モード切替 ─────────────────────────────────────────────
+
+function onModeChange(newMode) {
+  state.mode = newMode;
+  document.querySelectorAll('.mode-tab').forEach(t => {
+    const active = t.dataset.mode === newMode;
+    t.classList.toggle('active', active);
+    t.setAttribute('aria-selected', active);
+  });
+  savePrefs();
+
+  // 既に解析済みなら再レンダリング
+  if (state.quantizedNotes.length) {
+    hideError();
+    try { renderCurrentMode(); } catch (e) { showError(e.message); }
+  }
+}
+
+// ── 解析実行 ──────────────────────────────────────────────
+
+async function analyze() {
+  if (!state.file || state.isProcessing) return;
+  state.isProcessing = true;
+  hideError();
+  hideResult();
+
+  try {
+    showProgress(0, '🎵 音声ファイルを読み込んでいます...');
+    await tick();
+
+    // 1. 音声読み込み
+    const audioData = await loadAudio(state.file);
+    showProgress(8, `⚡ 音程を解析中... (${Math.round(audioData.duration)}秒)`);
+    await tick();
+
+    // 2. ピッチフレーム抽出
+    const frames = await extractFrames(audioData, pct => {
+      showProgress(8 + pct * 0.65, `🔍 音程を解析中... ${Math.round(pct)}%`);
+    });
+    showProgress(73, '🎼 音符を検出しています...');
+    await tick();
+
+    // 3. 音符グループ化
+    const rawNotes = groupNotes(frames);
+    if (!rawNotes.length) {
+      throw new Error('音程を検出できませんでした。別の音声ファイルをお試しください。（無音か音量が小さすぎる可能性があります）');
+    }
+
+    // 4. BPM / 調 / 量子化
+    const bpm = parseInt(document.getElementById('bpm-input').value, 10) || estimateBPM(rawNotes);
+    state.bpm = Math.max(40, Math.min(240, bpm));
+    state.key = detectKey(rawNotes);
+
+    const quantized = rawNotes.map(n => {
+      const d = quantizeDur(n.duration, state.bpm);
+      return { ...n, vexDuration: d.vex, beats: d.beats };
+    });
+    state.quantizedNotes = quantized;
+
+    showProgress(88, '🖊️ 楽譜を生成中...');
+    await tick();
+
+    // 5. 描画
+    renderCurrentMode();
+
+    showProgress(100, '✅ 完成！');
+    await tick();
+
+    // 調名
+    const keyNames = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+    updateResultInfo(rawNotes.length, audioData.duration, keyNames[state.key]);
+    showResult();
+
+  } catch (e) {
+    console.error(e);
+    showError(e.message || '解析中にエラーが発生しました。');
+  } finally {
+    hideProgress();
+    state.isProcessing = false;
+  }
+}
+
+/**
+ * 現在のモードで楽譜を再描画
+ * (モード変更やデモ表示にも使用)
+ */
+function renderCurrentMode() {
+  const mode        = state.mode;
+  const showKat     = mode === 'beginner';
+  let   notes       = state.quantizedNotes.slice();
+
+  if (mode === 'beginner') notes = simplifyBeginner(notes);
+
+  // 上限 CFG.maxMeasures 小節
+  const maxBeats = CFG.maxMeasures * CFG.beatsPerBar;
+  let tot = 0;
+  const limited = [];
+  for (const n of notes) {
+    if (tot >= maxBeats) break;
+    limited.push(n);
+    tot += n.beats || 1;
+  }
+
+  const bars = buildMeasures(limited);
+
+  // 左手追加
+  if (mode !== 'beginner') {
+    bars.forEach((bar, i) => {
+      bar.bass = genBass(state.key, i, mode);
+    });
+  }
+
+  state.measures = bars;
+
+  const container = document.getElementById('sheet-container');
+  renderScore(container, bars, mode, showKat);
+
+  // バッジ更新
+  const modeNames = { beginner: '初級', intermediate: '中級', advanced: '上級' };
+  document.getElementById('badge-mode').textContent = 'モード: ' + modeNames[mode];
+}
+
+// ── デモ ─────────────────────────────────────────────────
+
+/** デモ楽譜 (Cメジャースケール + 簡単なメロディー) */
+function loadDemo() {
+  hideError();
+  state.file = null;
+  state.key  = 0; // C major
+  state.bpm  = 120;
+
+  // きらきら星メロディー (Cメジャー)
+  const mel = [
+    // ドドソソラードーレミファソー
+    [0,4],[0,4],[7,4],[7,4],[9,4],[9,4],[7,2],
+    [5,4],[5,4],[4,4],[4,4],[2,4],[2,4],[0,2],
+  ];
+
+  const notes = [];
+  for (const [pc, beats] of mel) {
+    // 最後のド (半音符) は C5 に上げて折り返しの音程変化を表現する
+    const isHighC = (pc === 0 && beats === 2);
+    const oct = isHighC ? 5 : 4;
+    const d   = DURATIONS.find(d => d.beats === beats) || DURATIONS[2];
+    notes.push({
+      pitchClass: pc, octave: oct,
+      name: NOTE_NAMES[pc], katakana: KATAKANA[pc],
+      vexKey: `${VEX_KEYS[pc]}/${oct}`,
+      isSharp: false, isRest: false,
+      duration: d.beats * 0.5,
+      vexDuration: d.vex, beats: d.beats,
+    });
+  }
+
+  state.quantizedNotes = notes;
+
+  renderCurrentMode();
+  updateResultInfo(notes.length, 8, 'C');
+  showResult();
+}
+
+// ── PDF出力 ──────────────────────────────────────────────
+
+function exportPDF() {
+  const el  = document.getElementById('sheet-wrapper');
+  const opt = {
+    margin      : 8,
+    filename    : 'piano-score.pdf',
+    image       : { type: 'jpeg', quality: 0.96 },
+    html2canvas : { scale: 2, useCORS: true, allowTaint: true, logging: false },
+    jsPDF       : { unit: 'mm', format: 'a4', orientation: 'landscape' },
+  };
+
+  if (typeof html2pdf === 'undefined') {
+    // フォールバック: 印刷ダイアログ
+    window.print();
+    return;
+  }
+  html2pdf().set(opt).from(el).save();
+}
+
+// ── LocalStorage ─────────────────────────────────────────
+
+function savePrefs() {
+  try {
+    localStorage.setItem('gakufu_prefs', JSON.stringify({
+      mode: state.mode,
+      bpm : state.bpm,
+    }));
+  } catch (_) {}
+}
+
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem('gakufu_prefs') || '{}');
+    if (p.mode) onModeChange(p.mode);
+    if (p.bpm)  document.getElementById('bpm-input').value = p.bpm;
+  } catch (_) {}
+}
+
+// ── 初期化 ───────────────────────────────────────────────
+
+function init() {
+  // ファイル入力
+  const fileInput = document.getElementById('file-input');
+  fileInput.addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0];
+    if (f) onFileSelected(f);
+  });
+
+  // ドラッグ＆ドロップ
+  const zone = document.getElementById('upload-zone');
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) onFileSelected(f);
+  });
+
+  // モードタブ
+  document.querySelectorAll('.mode-tab').forEach(tab => {
+    tab.addEventListener('click', () => onModeChange(tab.dataset.mode));
+  });
+
+  // BPM 入力 → 状態に反映
+  document.getElementById('bpm-input').addEventListener('change', e => {
+    state.bpm = parseInt(e.target.value, 10) || 120;
+    savePrefs();
+  });
+
+  // 解析ボタン
+  document.getElementById('analyze-btn').addEventListener('click', analyze);
+
+  // デモボタン
+  document.getElementById('demo-btn').addEventListener('click', loadDemo);
+
+  // PDF ボタン
+  document.getElementById('pdf-btn').addEventListener('click', exportPDF);
+
+  // 再解析ボタン
+  document.getElementById('reanalyze-btn').addEventListener('click', () => {
+    hideResult();
+    window.scrollTo(0, 0);
+  });
+
+  // 保存済み設定を復元
+  loadPrefs();
+}
+
+// DOM 準備完了後に起動
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+</script>
+</body>
+</html>
